@@ -1,0 +1,116 @@
+##
+## ESP8266 Gate Access Controller
+##
+## Relay on GPIO5 (D1) pulses the gate controller's trigger input.
+## Limit switch on GPIO4 (D2) reports closed position, internal pull-up, 50ms debounce.
+##
+
+esphome:
+  name: gate-controller
+  friendly_name: Gate
+
+esp8266:
+  board: d1_mini
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+  # Keep the device reachable if the AP or router is down, so the gate can
+  # still be operated from a phone connected directly to the ESP.
+  ap:
+    ssid: "Gate Controller Fallback"
+    password: !secret fallback_password
+
+captive_portal:
+
+
+# --- Relay: momentary pulse emulating a remote button press -----------------
+
+switch:
+  - platform: gpio
+    pin: GPIO5          # D1
+    id: gate_relay
+    name: "Gate Relay"
+    internal: true      # not exposed directly; driven by the cover below
+    restore_mode: ALWAYS_OFF
+
+
+# --- Limit switch: physical closed-position feedback ------------------------
+
+binary_sensor:
+  - platform: gpio
+    pin:
+      number: GPIO4     # D2
+      mode:
+        input: true
+        pullup: true    # internal pull-up; switch pulls to GND when closed
+      inverted: true    # LOW = closed, so invert to read true = closed
+    id: gate_closed_switch
+    name: "Gate Closed"
+    filters:
+      - delayed_on: 50ms      # debounce contact bounce and motor vibration
+      - delayed_off: 50ms
+    on_press:
+      - cover.template.publish:
+          id: gate
+          state: CLOSED
+    on_release:
+      - cover.template.publish:
+          id: gate
+          state: OPEN
+
+
+# --- Cover entity: exposes the gate to Home Assistant -----------------------
+
+cover:
+  - platform: template
+    name: "Gate"
+    id: gate
+    device_class: gate
+    optimistic: false
+    assumed_state: false
+
+    open_action:
+      - switch.turn_on: gate_relay
+      - delay: 500ms
+      - switch.turn_off: gate_relay
+
+    close_action:
+      - switch.turn_on: gate_relay
+      - delay: 500ms
+      - switch.turn_off: gate_relay
+
+    stop_action:
+      - switch.turn_on: gate_relay
+      - delay: 500ms
+      - switch.turn_off: gate_relay
+
+
+# --- Diagnostics ------------------------------------------------------------
+
+sensor:
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    update_interval: 60s
+    entity_category: diagnostic
+
+  - platform: uptime
+    name: "Uptime"
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP Address"
+      entity_category: diagnostic
